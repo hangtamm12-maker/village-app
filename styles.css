@@ -364,9 +364,12 @@ i.t-pipe { background: var(--pipe); }
 
 /* ผังบุคลากร: รายการซ้อนกัน มีเส้นโยงจากหัวหน้าลงมาที่ผู้ช่วย */
 .org, .org ul { list-style: none; margin: 0; padding: 0; }
-.org ul { margin-left: 26px; padding-left: 14px; border-left: 2px solid var(--line); }
+/* ย่อหน้าแคบ (24px/ระดับ) และรูปเล็กลงใต้ระดับ 1 ให้ 4 ระดับยังอ่านได้บนจอโทรศัพท์ */
+.org ul { margin-left: 14px; padding-left: 10px; border-left: 2px solid var(--line); }
 .org ul > li { position: relative; }
-.org ul > li::before { content: ''; position: absolute; left: -14px; top: 36px; width: 14px; border-top: 2px solid var(--line); }
+.org ul > li::before { content: ''; position: absolute; left: -10px; top: 32px; width: 10px; border-top: 2px solid var(--line); }
+.org ul .face { width: 44px; height: 44px; font-size: 1.1rem; }
+.person > div { min-width: 0; overflow-wrap: anywhere; }
 .person { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 10px; }
 .person strong { display: block; }
 .person div > span { color: var(--muted); }
