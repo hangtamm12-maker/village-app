@@ -154,7 +154,7 @@ App.register('emergency', {
     }
 
     /** แผนที่จริง ภาพดาวเทียม Esri หรือแผนที่ถนน Esri (ไม่ต้องใช้ API key) แตะเพื่อปักหมุด แล้วส่งลิงก์ Google Maps ของจุดนั้นให้ onPick
-     *  หมุดอุปกรณ์ใช้พิกัดจริง lat,lng จากชีต MapPins */
+     *  หมุดอุปกรณ์ใช้พิกัด lat,lng จากชีต MapPins คอลัมน์ C */
     function placeMap(map, onPick) {
       const info = h('p', { class: 'map-info', 'aria-live': 'polite', text: 'เลื่อนและซูมไปยังจุดเกิดเหตุ แล้วแตะเพื่อปักหมุด หรือแตะหมุดอุปกรณ์ที่ชำรุด' });
       if (!window.L) {
@@ -190,11 +190,8 @@ App.register('emergency', {
         L.circleMarker([l.lat, l.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#6b4f2a', fillOpacity: 1, interactive: false })
           .bindTooltip(l.name, { permanent: true, direction: 'top', offset: [0, -6], className: 'landmark' }).addTo(lmap));
 
-      // แถวที่ยังไม่มีพิกัดจริง แปลงจาก x,y % ของแผนผังเดิมด้วยจุดอ้างอิง 3 จุดใน config.js
-      const toLL = xyToLatLng(CONFIG.MAP_REF);
       map.pins.forEach((p) => {
-        const pts = p.coords.length ? p.coords : toLL ? p.points.map(toLL) : [];
-        if (!pts.length) return;
+        const pts = p.coords;
         if (p.type === 'ท่อประปา') {
           if (pts.length > 1) L.polyline(pts, { className: 'pipe', interactive: false }).addTo(layers[p.type]);
           return;
@@ -218,21 +215,6 @@ App.register('emergency', {
         onPick((name ? name + ' ' : '') + 'https://maps.google.com/?q=' + ll);
       }
       return h('div', {}, legend, box, info);
-    }
-
-    /** x,y % บนแผนผังเดิม → [lat, lng] จากจุดอ้างอิง 3 จุด: ค่า = p + b·(x−p.x) + c·(y−p.y)
-     *  shortcut: แผนผังเดิมวาดไม่ตรงมาตราส่วน คลาดได้หลายเมตร ใส่พิกัดจริงในชีตแทน */
-    function xyToLatLng(ref) {
-      if (!ref) return null;
-      const [p, q, r] = ref;
-      const det = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y);
-      const axis = (k) => {
-        const b = ((q[k] - p[k]) * (r.y - p.y) - (r[k] - p[k]) * (q.y - p.y)) / det;
-        const c = ((r[k] - p[k]) * (q.x - p.x) - (q[k] - p[k]) * (r.x - p.x)) / det;
-        return (x, y) => p[k] + b * (x - p.x) + c * (y - p.y);
-      };
-      const lat = axis('lat'), lng = axis('lng');
-      return ([x, y]) => [lat(x, y), lng(x, y)];
     }
   },
 });
