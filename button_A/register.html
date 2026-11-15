@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=10">
 <section id="page-register" hidden>
   <div id="reg-intro">
     <div class="status info" id="reg-intro-box">
@@ -82,6 +82,7 @@
       let wrap;
       let get;
       let control = null;
+      let search = null;
 
       if (f.type === 'radio') {
         const choices = h('div', { class: 'choices' }, f.options.map((opt) =>
@@ -96,6 +97,7 @@
           control = h('select', { id },
             h('option', { value: '', disabled: true, selected: !value, text: 'เลือก' + f.label }),
             f.options.map((opt) => h('option', { value: opt, selected: opt === value, text: opt })));
+          if (f.options.length > 10) search = searchBox(f, control);
         } else if (f.type === 'textarea') {
           control = h('textarea', { id, maxlength: 500 });
           control.value = value;
@@ -111,7 +113,7 @@
           });
           control.value = value;
         }
-        wrap = h('div', { class: 'field' }, h('label', { class: 'lbl', for: id }, labelText), control);
+        wrap = h('div', { class: 'field' }, h('label', { class: 'lbl', for: id }, labelText), search, control);
         get = () => control.value.trim();
         control.addEventListener('input', () => { err.textContent = ''; control.classList.remove('invalid'); });
         control.addEventListener('change', () => { err.textContent = ''; control.classList.remove('invalid'); });
@@ -141,6 +143,24 @@
     $('reg-consent').checked = false;
     $('reg-consent-err').textContent = '';
     $('reg-error').textContent = '';
+  }
+
+  /** รายการยาว: พิมพ์เพื่อกรองตัวเลือกใน select (สร้างตัวเลือกใหม่ เพราะ iOS ไม่ซ่อน option ที่ตั้ง hidden)
+   *  เหลือรายการเดียวเลือกให้เลย */
+  function searchBox(f, select) {
+    const box = h('input', { type: 'search', class: 'search', autocomplete: 'off',
+      placeholder: 'พิมพ์เพื่อค้นหา' + f.label, 'aria-label': 'ค้นหา' + f.label });
+    box.addEventListener('input', () => {
+      const q = box.value.trim().toLowerCase();
+      const cur = select.value;
+      const hits = f.options.filter((o) => o.toLowerCase().includes(q));
+      select.replaceChildren(
+        h('option', { value: '', disabled: true, text: hits.length ? `เลือก${f.label} (${hits.length} รายการ)` : 'ไม่พบรายการที่ค้นหา' }),
+        ...hits.map((opt) => h('option', { value: opt, text: opt })));
+      select.value = hits.length === 1 ? hits[0] : (hits.includes(cur) ? cur : '');
+      if (select.value !== cur) select.dispatchEvent(new Event('change'));
+    });
+    return box;
   }
 
   function validate() {
