@@ -154,6 +154,7 @@ function returnUrl(target) {
 
   // ในแอป LINE เปิดใหม่ก็ได้ ID token ใหม่ ส่วนนอกแอปต้องออกแล้วเข้าสู่ระบบใหม่
   $('btn-retry').addEventListener('click', () => {
+    Saved.clear();
     try {
       if (liff.isLoggedIn() && !liff.isInClient()) {
         liff.logout();
@@ -192,29 +193,48 @@ function returnUrl(target) {
     return;
   }
 
-  let res;
-  try {
-    res = await callApi({ action: 'login', payload: { idToken: liff.getIDToken() } });
-  } catch (err) {
-    App.fatal(err.message);
-    return;
+  // มี session ในเครื่อง (ของผู้ใช้ LINE คนเดิม ยังไม่หมดอายุ) → เปิดได้ทันที ไม่ต้องรอเข้าสู่ระบบ
+  const saved = Saved.load(lineSub());
+  let res = saved;
+  if (saved) {
+    BOOT.session = saved.session;
+  } else {
+    try {
+      res = await App.login();
+    } catch (err) {
+      App.fatal(err.message);
+      return;
+    }
   }
-  BOOT.session = res.session;
-  App.me = res.me || null;
-  App.fields = res.fields || [];
+
+  const showUser = (d) => {
+    App.me = d.me || null;
+    App.fields = d.fields || [];
+    App.newsIds = d.newsIds || [];
+    $('btn-admin').hidden = !App.isAdmin();
+    $('btn-news').hidden = !App.isMember();
+    App.updateNewsDot();
+  };
+  const homePage = () => (!App.me || App.me.status === STATUS.REJECTED ? 'register' : 'menu');
 
   const profile = res.profile || {};
   $('hello-name').textContent = profile.name || '';
   if (profile.picture) $('hello-pic').src = profile.picture;
   else $('hello-pic').hidden = true;
   $('hello').hidden = false;
-  $('btn-admin').hidden = !App.isAdmin();
-  $('btn-news').hidden = !App.isMember();
-  App.newsIds = res.newsIds || [];
-  App.updateNewsDot();
+  showUser(res);
+
+  // ข้อมูลในเครื่องอาจเก่า (ผู้ดูแลเพิ่งอนุมัติ / ข่าวใหม่) → ขอข้อมูลล่าสุดเบื้องหลัง สถานะหรือสิทธิ์เปลี่ยนจึงพากลับหน้าแรก
+  if (saved) {
+    App.api('app').then((d) => {
+      const before = App.me ? App.me.status + App.me.role : '';
+      showUser(d);
+      if ((App.me ? App.me.status + App.me.role : '') !== before) App.go(homePage());
+    }).catch(() => {});
+  }
   if (oa) liff.getFriendship().then((f) => { $('friend-notice').hidden = f.friendFlag; }).catch(() => {});
 
-  if (!App.me || App.me.status === STATUS.REJECTED) {
+  if (homePage() === 'register') {
     App.go('register');
     return;
   }

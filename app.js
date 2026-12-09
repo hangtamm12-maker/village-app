@@ -166,8 +166,54 @@ async function callApi(body) {
   } finally {
     clearTimeout(timer);
   }
-  if (!res || !res.ok) throw new Error((res && res.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง');
+  if (!res || !res.ok) {
+    throw Object.assign(new Error((res && res.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง'), { expired: !!(res && res.expired) });
+  }
   return res;
+}
+
+/** session ที่เก็บในเครื่อง: เปิดครั้งต่อไปไม่ต้องรอเข้าสู่ระบบ (หลังบ้านเก็บ session ไว้ 6 ชั่วโมง)
+ *  at = เวลาที่ได้ session (ไม่เปลี่ยนตอนอัปเดตข้อมูล), sub = ผู้ใช้ LINE เจ้าของ session */
+const Saved = {
+  KEY: 'boot',
+  MAX_MS: 5.5 * 60 * 60 * 1000, // สั้นกว่าอายุ session ที่หลังบ้านเล็กน้อย
+
+  load(sub) {
+    try {
+      const s = JSON.parse(localStorage.getItem(this.KEY));
+      return s && sub && s.sub === sub && Date.now() - s.at < this.MAX_MS ? s : null;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  save(data) {
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify(data));
+    } catch (_) { /* เก็บไม่ได้ (โหมดส่วนตัว) เปิดครั้งหน้าเข้าสู่ระบบใหม่ตามเดิม */ }
+  },
+
+  /** อัปเดตเฉพาะ me / fields / newsIds ที่มีในผลลัพธ์ (เช่นหลังลงทะเบียน) */
+  patch(res) {
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(this.KEY)); } catch (_) { /* ไม่มีข้อมูลเดิม */ }
+    if (!s) return;
+    ['me', 'fields', 'newsIds'].forEach((k) => { if (k in res) s[k] = res[k]; });
+    this.save(s);
+  },
+
+  clear() {
+    try { localStorage.removeItem(this.KEY); } catch (_) { /* ไม่มีอะไรให้ลบ */ }
+  },
+};
+
+/** รหัสผู้ใช้ LINE จาก ID token ใช้ตรวจว่า session ในเครื่องเป็นของคนที่เปิดอยู่ */
+function lineSub() {
+  try {
+    return (liff.getDecodedIDToken() || {}).sub || '';
+  } catch (_) {
+    return '';
+  }
 }
 
 const App = {
@@ -228,8 +274,45 @@ const App = {
     this.show('view-error');
   },
 
-  api(action, payload) {
-    return callApi({ action, session: BOOT.session, payload: payload || null });
+  /** เข้าสู่ระบบด้วย ID token ของ LIFF แล้วเก็บ session ไว้ในเครื่อง */
+  async login() {
+    const res = await callApi({ action: 'login', payload: { idToken: liff.getIDToken() } });
+    BOOT.session = res.session;
+    Saved.save({ sub: lineSub(), at: Date.now(), session: res.session, profile: res.profile || {},
+      me: res.me || null, fields: res.fields || [], newsIds: res.newsIds || [] });
+    try { sessionStorage.removeItem('reloaded'); } catch (_) { /* ไม่มีอะไรให้ลบ */ }
+    return res;
+  },
+
+  /** session หมดอายุ → เข้าสู่ระบบใหม่เงียบ ๆ (หลายคำขอหมดพร้อมกันใช้รอบเดียว)
+   *  token ของ LINE หมดด้วย → โหลดหน้าใหม่ให้ LIFF ออก token ใหม่ ในแอป LINE ไม่ต้องกดอะไร (โหลดซ้ำได้ครั้งเดียว กันวนไม่จบ) */
+  relogin() {
+    this.reloginP = this.reloginP || this.login().catch(() => {
+      Saved.clear();
+      let again = false;
+      try {
+        again = !!sessionStorage.getItem('reloaded');
+        sessionStorage.setItem('reloaded', '1');
+      } catch (_) { again = true; }
+      if (again) throw new Error('หมดเวลาใช้งาน กรุณาเปิดลิงก์จากเมนูใน LINE อีกครั้ง');
+      location.reload();
+      return new Promise(() => {}); // รอหน้าโหลดใหม่
+    }).finally(() => { this.reloginP = null; });
+    return this.reloginP;
+  },
+
+  async api(action, payload) {
+    const send = () => callApi({ action, session: BOOT.session, payload: payload || null });
+    let res;
+    try {
+      res = await send();
+    } catch (err) {
+      if (!err.expired) throw err;
+      await this.relogin();
+      res = await send();
+    }
+    Saved.patch(res);
+    return res;
   },
 };
 
