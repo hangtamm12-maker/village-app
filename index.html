@@ -156,8 +156,10 @@ function returnUrl(target) {
   $('btn-retry').addEventListener('click', () => {
     Saved.clear();
     try {
-      if (liff.isLoggedIn() && !liff.isInClient()) {
-        liff.logout();
+      sessionStorage.removeItem('tokenReset');
+      // ล้าง token เก่าเสมอ: โหลดใหม่เฉย ๆ LIFF จะส่ง token ที่หมดอายุเดิมกลับมา
+      if (liff.isLoggedIn()) liff.logout();
+      if (!liff.isInClient()) {
         liff.login({ redirectUri: returnUrl(target) });
         return;
       }

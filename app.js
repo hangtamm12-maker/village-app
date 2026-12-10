@@ -207,6 +207,31 @@ const Saved = {
   },
 };
 
+/** LIFF อาจคืน ID token เก่าที่หมดอายุแล้ว (LINE ตอบ "IdToken expired" = "ยืนยันตัวตนกับ LINE ไม่สำเร็จ") เผื่อเวลา 1 นาที */
+function idTokenFresh() {
+  try {
+    const d = liff.getDecodedIDToken();
+    return !!d && d.exp * 1000 > Date.now() + 60000;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** ล้าง token ที่ LIFF เก็บไว้แล้วขอใหม่: ในแอป LINE โหลดหน้าใหม่ได้ token ใหม่เอง ไม่ต้องกดอะไร
+ *  ทำได้ครั้งเดียวต่อการเปิด (กันวนไม่จบ เช่นนาฬิกาในเครื่องเพี้ยน) */
+function renewLineToken() {
+  let again = false;
+  try {
+    again = !!sessionStorage.getItem('tokenReset');
+    sessionStorage.setItem('tokenReset', '1');
+  } catch (_) { again = true; }
+  if (again) return Promise.reject(new Error('ยืนยันตัวตนกับ LINE ไม่สำเร็จ กรุณาปิดแล้วเปิดลิงก์จากเมนูใน LINE อีกครั้ง'));
+  liff.logout();
+  if (liff.isInClient()) location.reload();
+  else liff.login();
+  return new Promise(() => {}); // รอหน้าโหลดใหม่
+}
+
 /** รหัสผู้ใช้ LINE จาก ID token ใช้ตรวจว่า session ในเครื่องเป็นของคนที่เปิดอยู่ */
 function lineSub() {
   try {
@@ -276,11 +301,15 @@ const App = {
 
   /** เข้าสู่ระบบด้วย ID token ของ LIFF แล้วเก็บ session ไว้ในเครื่อง */
   async login() {
+    if (!idTokenFresh()) return renewLineToken();
     const res = await callApi({ action: 'login', payload: { idToken: liff.getIDToken() } });
     BOOT.session = res.session;
     Saved.save({ sub: lineSub(), at: Date.now(), session: res.session, profile: res.profile || {},
       me: res.me || null, fields: res.fields || [], newsIds: res.newsIds || [] });
-    try { sessionStorage.removeItem('reloaded'); } catch (_) { /* ไม่มีอะไรให้ลบ */ }
+    try {
+      sessionStorage.removeItem('reloaded');
+      sessionStorage.removeItem('tokenReset');
+    } catch (_) { /* ไม่มีอะไรให้ลบ */ }
     return res;
   },
 
