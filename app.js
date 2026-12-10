@@ -167,7 +167,7 @@ async function callApi(body) {
     clearTimeout(timer);
   }
   if (!res || !res.ok) {
-    throw Object.assign(new Error((res && res.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง'), { expired: !!(res && res.expired) });
+    throw Object.assign(new Error((res && res.message) || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง'), { expired: !!(res && res.expired), answered: true });
   }
   return res;
 }
@@ -217,15 +217,34 @@ function idTokenFresh() {
   }
 }
 
-/** ล้าง token ที่ LIFF เก็บไว้แล้วขอใหม่: ในแอป LINE โหลดหน้าใหม่ได้ token ใหม่เอง ไม่ต้องกดอะไร
- *  ทำได้ครั้งเดียวต่อการเปิด (กันวนไม่จบ เช่นนาฬิกาในเครื่องเพี้ยน) */
-function renewLineToken() {
-  let again = false;
+/** เข้าสู่ระบบไม่สำเร็จ → ลองใหม่เองได้กี่ครั้ง (นับรวมการโหลดหน้าใหม่ จึงเก็บใน sessionStorage) */
+const LOGIN_TRIES = 3;
+
+function loginTries() {
   try {
-    again = !!sessionStorage.getItem('tokenReset');
-    sessionStorage.setItem('tokenReset', '1');
-  } catch (_) { again = true; }
-  if (again) return Promise.reject(new Error('ยืนยันตัวตนกับ LINE ไม่สำเร็จ กรุณาปิดแล้วเปิดลิงก์จากเมนูใน LINE อีกครั้ง'));
+    return Number(sessionStorage.getItem('loginTry')) || 0;
+  } catch (_) {
+    return LOGIN_TRIES; // ไม่มี sessionStorage → ไม่ลองซ้ำ กันวนไม่จบ
+  }
+}
+
+function setLoginTries(n) {
+  try {
+    if (n) sessionStorage.setItem('loginTry', String(n));
+    else sessionStorage.removeItem('loginTry');
+  } catch (_) { /* ไม่มี sessionStorage */ }
+}
+
+/** แถบสถานะล่างจอ เช่น "กำลังลองใหม่ 1/3" ('' = ซ่อน) */
+function netStatus(text) {
+  const el = $('net-status');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+/** ล้าง token ที่ LIFF เก็บไว้แล้วขอใหม่: ในแอป LINE โหลดหน้าใหม่ได้ token ใหม่เอง ไม่ต้องกดอะไร */
+function renewLineToken() {
   liff.logout();
   if (liff.isInClient()) location.reload();
   else liff.login();
@@ -300,33 +319,43 @@ const App = {
   },
 
   /** เข้าสู่ระบบด้วย ID token ของ LIFF แล้วเก็บ session ไว้ในเครื่อง */
+  /** เข้าสู่ระบบด้วย ID token ของ LIFF แล้วเก็บ session ไว้ในเครื่อง
+   *  ไม่สำเร็จ → ลองใหม่เอง ${LOGIN_TRIES} ครั้ง พร้อมบอกผู้ใช้ (1/3, 2/3, 3/3) แล้วจึงแจ้งให้กดเข้าสู่ระบบใหม่
+   *  - เน็ตหลุด/ช้า: ส่งซ้ำในหน้าเดิม
+   *  - token หมดอายุ หรือหลังบ้านตอบว่าไม่สำเร็จ (เช่น LINE ปฏิเสธ token): ส่ง token เดิมซ้ำไม่มีประโยชน์ → ล้างแล้วโหลดหน้าใหม่ */
   async login() {
-    if (!idTokenFresh()) return renewLineToken();
-    const res = await callApi({ action: 'login', payload: { idToken: liff.getIDToken() } });
-    BOOT.session = res.session;
-    Saved.save({ sub: lineSub(), at: Date.now(), session: res.session, profile: res.profile || {},
-      me: res.me || null, fields: res.fields || [], newsIds: res.newsIds || [] });
-    try {
-      sessionStorage.removeItem('reloaded');
-      sessionStorage.removeItem('tokenReset');
-    } catch (_) { /* ไม่มีอะไรให้ลบ */ }
-    return res;
+    for (;;) {
+      let err;
+      if (idTokenFresh()) {
+        try {
+          const res = await callApi({ action: 'login', payload: { idToken: liff.getIDToken() } });
+          BOOT.session = res.session;
+          Saved.save({ sub: lineSub(), at: Date.now(), session: res.session, profile: res.profile || {},
+            me: res.me || null, fields: res.fields || [], newsIds: res.newsIds || [] });
+          setLoginTries(0);
+          netStatus('');
+          return res;
+        } catch (e) {
+          err = e;
+        }
+      }
+      const n = loginTries() + 1;
+      if (n > LOGIN_TRIES) {
+        setLoginTries(0);
+        netStatus('');
+        Saved.clear();
+        throw new Error(`เข้าสู่ระบบไม่สำเร็จ (ลองแล้ว ${LOGIN_TRIES} ครั้ง) กรุณาตรวจสอบอินเทอร์เน็ต แล้วกด "เข้าสู่ระบบใหม่"`);
+      }
+      setLoginTries(n);
+      netStatus(`เชื่อมต่อไม่สำเร็จ กำลังลองใหม่ ${n}/${LOGIN_TRIES}…`);
+      await new Promise((r) => setTimeout(r, 1500 * n));
+      if (!err || err.answered) return renewLineToken();
+    }
   },
 
-  /** session หมดอายุ → เข้าสู่ระบบใหม่เงียบ ๆ (หลายคำขอหมดพร้อมกันใช้รอบเดียว)
-   *  token ของ LINE หมดด้วย → โหลดหน้าใหม่ให้ LIFF ออก token ใหม่ ในแอป LINE ไม่ต้องกดอะไร (โหลดซ้ำได้ครั้งเดียว กันวนไม่จบ) */
+  /** session หมดอายุ → เข้าสู่ระบบใหม่เงียบ ๆ (หลายคำขอหมดพร้อมกันใช้รอบเดียว) */
   relogin() {
-    this.reloginP = this.reloginP || this.login().catch(() => {
-      Saved.clear();
-      let again = false;
-      try {
-        again = !!sessionStorage.getItem('reloaded');
-        sessionStorage.setItem('reloaded', '1');
-      } catch (_) { again = true; }
-      if (again) throw new Error('หมดเวลาใช้งาน กรุณาเปิดลิงก์จากเมนูใน LINE อีกครั้ง');
-      location.reload();
-      return new Promise(() => {}); // รอหน้าโหลดใหม่
-    }).finally(() => { this.reloginP = null; });
+    this.reloginP = this.reloginP || this.login().finally(() => { this.reloginP = null; });
     return this.reloginP;
   },
 

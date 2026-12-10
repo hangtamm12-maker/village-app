@@ -63,6 +63,7 @@
 
   <!-- หน้าของแต่ละปุ่มถูกโหลดมาต่อท้ายตรงนี้ (ดู PAGE_FILES) -->
 </main>
+<div class="net-status" id="net-status" role="status" hidden></div>
 
 <script src="config.js"></script>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
@@ -156,7 +157,7 @@ function returnUrl(target) {
   $('btn-retry').addEventListener('click', () => {
     Saved.clear();
     try {
-      sessionStorage.removeItem('tokenReset');
+      sessionStorage.removeItem('loginTry');
       // ล้าง token เก่าเสมอ: โหลดใหม่เฉย ๆ LIFF จะส่ง token ที่หมดอายุเดิมกลับมา
       if (liff.isLoggedIn()) liff.logout();
       if (!liff.isInClient()) {
